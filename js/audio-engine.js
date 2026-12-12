@@ -32,16 +32,16 @@ const SOUND_REGISTRY = {
     stream: false
   },
   rain: {
-    src: ['assets/audio/oneshots/rain/forest rain.wav'],
+    src: ['assets/audio/oneshots/rain/forest rain.mp3'],
     loop: true,
     type: 'continuous',
-    stream: true
+    stream: false
   },
   wind: {
     src: [
-      'assets/audio/oneshots/wind/wind blowing ambience.wav',
-      'assets/audio/oneshots/wind/wind in forest.wav',
-      'assets/audio/oneshots/wind/wind in mountain.wav'
+      'assets/audio/oneshots/wind/wind blowing ambience.mp3',
+      'assets/audio/oneshots/wind/wind in forest.mp3',
+      'assets/audio/oneshots/wind/wind in mountain.mp3'
     ],
     loop: true,
     type: 'continuous',
@@ -51,14 +51,14 @@ const SOUND_REGISTRY = {
     src: [
       'assets/audio/oneshots/insect/insect1.ogg',
       'assets/audio/oneshots/insect/insect2.ogg',
-      'assets/audio/oneshots/insect/night forest with insects.wav'
+      'assets/audio/oneshots/insect/night forest with insects.mp3'
     ],
     loop: true,
     type: 'continuous',
     stream: true
   },
   river: {
-    src: ['assets/audio/oneshots/river/flowing waterfall.wav'],
+    src: ['assets/audio/oneshots/river/flowing waterfall.mp3'],
     loop: true,
     type: 'continuous',
     stream: false
@@ -67,23 +67,23 @@ const SOUND_REGISTRY = {
   // Interval / one-shot sounds (played in round-robin sequence)
   thunder: {
     src: [
-      'assets/audio/oneshots/thunder/big thunder.wav',
-      'assets/audio/oneshots/thunder/distant thunder.wav',
-      'assets/audio/oneshots/thunder/lightning strike and thunder.wav',
-      'assets/audio/oneshots/thunder/thunder rumble and light rain.wav'
+      'assets/audio/oneshots/thunder/big thunder.mp3',
+      'assets/audio/oneshots/thunder/distant thunder.mp3',
+      'assets/audio/oneshots/thunder/lightning strike and thunder.mp3',
+      'assets/audio/oneshots/thunder/thunder rumble and light rain.mp3'
     ],
     loop: false,
     type: 'interval',
     stream: true
   },
   owl: {
-    src: ['assets/audio/oneshots/owl/owl forest.wav'],
+    src: ['assets/audio/oneshots/owl/owl forest.mp3'],
     loop: false,
     type: 'interval',
     stream: true
   },
   birds: {
-    src: ['assets/audio/oneshots/birds/forest birds ambience.wav'],
+    src: ['assets/audio/oneshots/birds/forest birds ambience.mp3'],
     loop: false,
     type: 'interval',
     stream: true
@@ -239,17 +239,18 @@ class AudioEngine {
     this.masterGain.gain.value = this._masterValue;
 
     this.compressor = this.ctx.createDynamicsCompressor();
-    this.compressor.threshold.setValueAtTime(-24, this.ctx.currentTime);
-    this.compressor.knee.setValueAtTime(30, this.ctx.currentTime);
-    this.compressor.ratio.setValueAtTime(12, this.ctx.currentTime);
-    this.compressor.attack.setValueAtTime(0.003, this.ctx.currentTime);
+    this.compressor.threshold.setValueAtTime(-6, this.ctx.currentTime);
+    this.compressor.knee.setValueAtTime(12, this.ctx.currentTime);
+    this.compressor.ratio.setValueAtTime(4, this.ctx.currentTime);
+    this.compressor.attack.setValueAtTime(0.005, this.ctx.currentTime);
     this.compressor.release.setValueAtTime(0.25, this.ctx.currentTime);
 
     this.masterGain.connect(this.compressor);
     this.compressor.connect(this.ctx.destination);
 
-    // Generate impulse response for reverb (synthetic forest IR)
+    // Generate impulse response for reverb (synthetic forest IR) and connect once to master
     this._generateImpulseResponse();
+    this.convolver.connect(this.masterGain);
 
     this.initialized = true;
     console.log('[CozyScape AudioEngine] Initialized.');
@@ -379,13 +380,16 @@ class AudioEngine {
     this._prefetchDone = true;
 
     const runPrefetch = () => {
-      const bufferedSmallIds = ['campfire', 'river'];
+      // Preload small continuous loops (~575 KB total) into AudioBuffers for instant gapless playback
+      const bufferedSmallIds = ['campfire', 'rain', 'river'];
       for (const id of bufferedSmallIds) {
         this._loadBufferAt(id, 0).catch(() => {});
       }
-      // Warm only the first tiny .ogg track of insects (~680 KB)
-      const insectSrc = SOUND_REGISTRY.insects?.src?.[0];
-      if (insectSrc) this._warmTrackUrl(insectSrc);
+      // Gently warm first tracks of multi-track streams (<1 MB each)
+      for (const id of ['insects', 'thunder', 'wind']) {
+        const firstSrc = SOUND_REGISTRY[id]?.src?.[0];
+        if (firstSrc) this._warmTrackUrl(firstSrc);
+      }
     };
 
     if ('requestIdleCallback' in window) {
@@ -459,13 +463,12 @@ class AudioEngine {
     // Connect the graph
     //   [source] → gainNode → filter
     //       filter → dryGain → masterGain
-    //       filter → convolver → wetGain → masterGain
+    //       filter → wetGain → convolver → masterGain
     gainNode.connect(filter);
     filter.connect(dryGain);
     dryGain.connect(this.masterGain);
-    filter.connect(this.convolver);
-    this.convolver.connect(wetGain);
-    wetGain.connect(this.masterGain);
+    filter.connect(wetGain);
+    wetGain.connect(this.convolver);
 
     const state = {
       source: null,
@@ -515,7 +518,7 @@ class AudioEngine {
         const src = this._createSource(firstBuf, true);
         src.playbackRate.value = 0.85 + freq * 0.3;
         src.connect(gainNode);
-        src.start(0);
+        src.start(0, src.loopStart || 0);
         state.source = src;
       } else {
         let curIdx = 0;
@@ -771,13 +774,50 @@ class AudioEngine {
   }
 
   /**
-   * Create an AudioBufferSourceNode.
+   * Create an AudioBufferSourceNode, trimming leading/trailing MP3 encoder padding when looping.
    */
   _createSource(buffer, loop) {
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     src.loop = loop;
+    if (loop && buffer && buffer.duration > 0.5) {
+      const { start, end } = this._getLoopBounds(buffer);
+      src.loopStart = start;
+      src.loopEnd = end;
+    }
     return src;
+  }
+
+  /**
+   * Find first/last non-silent sample within 80ms of buffer edges so MP3 loops stay seamless.
+   */
+  _getLoopBounds(buffer) {
+    const sr = buffer.sampleRate;
+    const len = buffer.length;
+    const maxScan = Math.min(Math.floor(sr * 0.08), Math.floor(len * 0.1));
+    const threshold = 0.002;
+    const ch0 = buffer.getChannelData(0);
+
+    let startIdx = 0;
+    for (let i = 0; i < maxScan; i++) {
+      if (Math.abs(ch0[i]) >= threshold) {
+        startIdx = i;
+        break;
+      }
+    }
+
+    let endIdx = len;
+    for (let i = len - 1; i >= len - maxScan; i--) {
+      if (Math.abs(ch0[i]) >= threshold) {
+        endIdx = i + 1;
+        break;
+      }
+    }
+
+    if (endIdx - startIdx < sr * 0.25) {
+      return { start: 0, end: buffer.duration };
+    }
+    return { start: startIdx / sr, end: endIdx / sr };
   }
 
   /**
