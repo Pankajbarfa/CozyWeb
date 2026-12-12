@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description"
+    content="CozyScape — A Minecraft-inspired 3D ambient soundscape. Your personal shader-lit campfire in the woods.">
+  <meta name="theme-color" content="#1a1226">
+  <title>CozyScape — 3D Ambient Soundscape Studio</title>
+
+  <!-- Favicon -->
+  <link rel="icon"
+    href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@300;400;500;600;700&display=swap"
+    rel="stylesheet">
+
+  <!-- Three.js Import Map (pinned v0.170.0 via jsDelivr) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+
+  <!-- Styles -->
+  <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body data-theme="sunset">
+
+  <!-- ============================================================ -->
+  <!-- TOP STUDIO BAR                                                -->
+  <!-- ============================================================ -->
+  <header id="top-bar" role="banner">
+    <div class="top-bar-left">
+      <div class="brand-group">
+        <span class="brand-icon" aria-hidden="true">
+          <i data-lucide="flame"></i>
+        </span>
+        <div class="brand-text">
+          <span class="logo" aria-label="CozyScape logo">CozyScape</span>
+          <span class="brand-sub">Woodland Camp</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center: Fullscreen + 3-Mode Atmosphere Switcher -->
+    <div class="top-bar-center">
+      <button id="fullscreen-btn" class="top-btn fullscreen-btn" aria-label="Enter fullscreen" title="Fullscreen">
+        <i data-lucide="maximize-2" class="icon-sm"></i>
+      </button>
+
+      <div class="theme-switcher" role="group" aria-label="Scene atmosphere">
+        <button class="theme-pill" data-theme-choice="night" title="Night Mode">
+          <i data-lucide="moon" class="icon-xs"></i>
+          <span>Night</span>
+        </button>
+        <button class="theme-pill active" data-theme-choice="sunset" title="Golden Hour Sunset (View 2)">
+          <i data-lucide="sunset" class="icon-xs"></i>
+          <span>Sunset</span>
+        </button>
+        <button class="theme-pill" data-theme-choice="day" title="Daylight Mode">
+          <i data-lucide="sun" class="icon-xs"></i>
+          <span>Day</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="top-bar-right">
+      <!-- Hidden legacy button kept for keyboard shortcut 'T' -->
+      <button id="theme-toggle" class="sr-only" aria-label="Cycle theme">
+        <span class="btn-icon">🌅</span>
+      </button>
+
+      <!-- Sleep Timer -->
+      <div class="dropdown-wrapper">
+        <button id="timer-btn" class="top-btn" aria-label="Set sleep timer" aria-haspopup="true" aria-expanded="false"
+          title="Sleep Timer">
+          <i data-lucide="timer" class="icon-sm"></i>
+          <span class="btn-label">Timer</span>
+        </button>
+        <div id="timer-dropdown" class="dropdown" role="menu" aria-label="Timer options">
+          <div class="dropdown-header">Sleep Timer</div>
+          <button class="dropdown-item" role="menuitem" data-minutes="15"><i data-lucide="clock" class="icon-xs"></i> 15
+            minutes</button>
+          <button class="dropdown-item" role="menuitem" data-minutes="30"><i data-lucide="clock" class="icon-xs"></i> 30
+            minutes</button>
+          <button class="dropdown-item" role="menuitem" data-minutes="60"><i data-lucide="clock" class="icon-xs"></i> 1
+            hour</button>
+          <button class="dropdown-item" role="menuitem" data-minutes="120"><i data-lucide="clock" class="icon-xs"></i> 2
+            hours</button>
+        </div>
+      </div>
+
+      <!-- Presets -->
+      <div class="dropdown-wrapper">
+        <button id="preset-btn" class="top-btn" aria-label="Load preset" aria-haspopup="true" aria-expanded="false"
+          title="Soundscape Presets">
+          <i data-lucide="bookmark" class="icon-sm"></i>
+          <span class="btn-label">Presets</span>
+        </button>
+        <div id="preset-dropdown" class="dropdown" role="menu" aria-label="Preset options">
+          <div class="dropdown-header">Curated Mixes</div>
+          <button class="dropdown-item" role="menuitem" data-preset="rainy-night"><i data-lucide="cloud-rain"
+              class="icon-xs"></i> Rainy Night</button>
+          <button class="dropdown-item" role="menuitem" data-preset="forest-morning"><i data-lucide="sunrise"
+              class="icon-xs"></i> Forest Morning</button>
+          <button class="dropdown-item" role="menuitem" data-preset="campfire-calm"><i data-lucide="flame"
+              class="icon-xs"></i> Campfire Calm</button>
+          <button class="dropdown-item" role="menuitem" data-preset="deep-wilderness"><i data-lucide="trees"
+              class="icon-xs"></i> Deep Wilderness</button>
+        </div>
+      </div>
+
+      <!-- Timer Display -->
+      <span id="timer-display" class="timer-display" aria-live="polite" hidden>00:00</span>
+
+      <!-- Master Volume -->
+      <div class="master-volume-wrapper" title="Master Volume">
+        <label for="master-volume" class="sr-only">Master Volume</label>
+        <i data-lucide="volume-2" class="icon-sm volume-icon" aria-hidden="true"></i>
+        <input type="range" id="master-volume" class="master-slider" min="0" max="1" step="0.01" value="0.8"
+          aria-label="Master volume">
+        <span id="master-vol-pct" class="master-pct">80%</span>
+        <span class="master-active-dot inactive" id="master-dot" aria-hidden="true"></span>
+      </div>
+
+      <!-- Sound Mixer Studio Toggle -->
+      <button id="mixer-toggle-btn" class="top-btn top-btn--accent" aria-label="Open Sound Mixer Studio"
+        aria-expanded="false" title="Open Sound Mixer">
+        <i data-lucide="sliders-horizontal" class="icon-sm"></i>
+        <span class="btn-label">Mixer</span>
+        <span id="active-count-badge" class="count-badge" hidden>0</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ============================================================ -->
+  <!-- MAIN 3D SCENE AREA                                            -->
+  <!-- ============================================================ -->
+  <main id="scene-container" role="main" aria-label="3D Ambient scene canvas">
+    <canvas id="scene-canvas" aria-label="3D Minecraft-style woodland campsite"></canvas>
+  </main>
+
+  <!-- ============================================================ -->
+  <!-- SLIDE-OUT SOUND MIXER STUDIO DRAWER                           -->
+  <!-- ============================================================ -->
+  <aside id="mixer-drawer" class="mixer-drawer" aria-label="Sound Mixer Studio" hidden>
+    <div class="mixer-header">
+      <div class="mixer-title-group">
+        <i data-lucide="sliders-horizontal" class="icon-sm"></i>
+        <h2>Sound Mixer</h2>
+      </div>
+      <div class="mixer-actions">
+        <button id="mixer-stop-all" class="mixer-clear-btn" title="Stop all sounds">
+          <i data-lucide="power-off" class="icon-xs"></i>
+          <span>Mute All</span>
+        </button>
+        <button id="mixer-close-btn" class="icon-close-btn" aria-label="Close Mixer">
+          <i data-lucide="x" class="icon-sm"></i>
+        </button>
+      </div>
+    </div>
+    <p class="mixer-subtitle">Adjust volume, repeat frequency &amp; spatial distance for active layers.</p>
+    <div id="mixer-list" class="mixer-list">
+      <div class="mixer-empty">
+        <i data-lucide="headphones" class="icon-lg"></i>
+        <p>No active sounds yet.<br>Click any sound tile below to start mixing.</p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ============================================================ -->
+  <!-- NOW PLAYING PILL                                              -->
+  <!-- ============================================================ -->
+  <div id="now-playing-pill" class="now-playing" aria-live="polite" hidden>
+    <span class="now-playing-disc" aria-hidden="true"><i data-lucide="disc-3" class="icon-sm"></i></span>
+    <span class="now-playing-label">Playing:</span>
+    <span id="now-playing-name" class="now-playing-name">—</span>
+    <button id="now-playing-stop" class="now-playing-stop" title="Stop music disc" aria-label="Stop music disc">
+      <i data-lucide="square" class="icon-xs"></i>
+    </button>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- BOTTOM DOCK — Glassmorphic Sound Tiles                        -->
+  <!-- ============================================================ -->
+  <nav id="sound-dock" role="toolbar" aria-label="Sound controls">
+    <!-- Campfire -->
+    <div class="dock-tile" data-sound-id="campfire" data-color="amber" role="button" tabindex="0"
+      aria-label="Campfire sound" aria-pressed="false" title="Campfire (Right-click for distance &amp; freq)">
+      <span class="tile-icon" aria-hidden="true"><i data-lucide="flame"></i></span>
+      <span class="tile-name">Campfire</span>
+      <span class="tile-toggle" aria-hidden="true"></span>
+      <input type="range" class="tile-volume" id="vol-campfire" min="0" max="1" step="0.01" value="0.7"
+        aria-label="Campfire volume">
+    </div>
+
+    <!-- Rain -->
+    <div class="dock-tile" data-sound-id="rain" data-color="blue" role="button" tabindex="0" aria-label="Rain sound"
+      aria-pressed="false" title="Rain (Right-click for distance &amp; freq)">
+      <span class="tile-icon" aria-hidden="true"><i data-lucide="cloud-rain"></i></span>
+      <span class="tile-name">Rain</span>
+      <span class="tile-toggle" aria-hidden="true"></span>
+      <input type="range" class="tile-volume" id="vol-rain" min="0" max="1" step="0.01" value="0.7"
+        aria-label="Rain volume">
+    </div>
+
+    <!-- Wind -->
+    <div class="dock-tile" data-sound-id="wind" data-color="green" role="button" tabindex="0" aria-label="Wind sound"
+      aria-pressed="false" title="Wind (Right-click for distance &amp; freq)">
+      <span class="tile-icon" aria-hidden="true"><i data-lucide="wind"></i></span>
+      <span class="tile-name">Wind</span>
+      <span class="tile-toggle" aria-hidden="true"></span>
+      <input type="range" class="tile-volume" id="vol-wind" min="0" max="1" step="0.01" value="0.7"
+        aria-label="Wind volume">
+    </div>
+
+    <!-- Thunder -->
+    <div class="dock-tile" data-sound-id="thunder" data-color="blue" role="button" tabindex="0"
+      aria-label="Thunder sound" aria-pressed="false" title="Thunder &amp; Lightning">
+      <span class="tile-icon" aria-hidden="true"><i data-lucide="cloud-lightning"></i></span>
+      <span class="tile-name">Thunder</span>
+      <span class="tile-toggle" aria-hidden="true"></span>
+      <input type="range" class="tile-volume" id="vol-thunder" min="0" max="1" step="0.01" value="0.7"
+        aria-label="Thunder volume">
+    </div>
+
+    <div class="dock-separator" aria-hidden="true"></div>
+
+    <!-- Owl -->
+    <div class="dock-tile" data-sound-id="owl" data-color="green" role="button" tabindex="0" aria-label="Owl sound"
+      aria-pressed="false" title="Forest Owl">
+      <span class="tile-icon" aria-hidden="true"><i data-lucide="bird"></i></span>
+      <span class="tile-name">Owl</span>
+      <span class="tile-toggle" aria-hidden="true"></span>
+      <input type="range" class="tile-volume" id="vol-owl" min="0" max="1" step="0.01" value="0.7"
+        aria-label="Owl volume">
+    </div>
+
+    <!-- Insects -->
+    <div class="dock-tile" data-sound-id="insects" data-color="green" role="button" tabindex="0"
+      aria-label="Insects sound" aria-pressed="false" title="Night Insects &amp; Fireflies">
+      <span class="tile-icon" aria-hidden="true"><i data-lucide="bug"></i></span>
+      <span class="tile-name">Insects</span>
+      <span class="tile-toggle" aria-hidden="true"></span>
+      <input type="range" class="tile-volume" id="vol-insects" min="0" max="1" step="0.01" value="0.7"
+        aria-label="Insects volume">
+    </div>
+
+    <!-- River -->
+    <div class="dock-tile" data-sound-id="river" data-color="blue" role="button" tabindex="0" aria-label="River sound"
+      aria-pressed="false" title="Flowing River">
+      <span class="tile-icon" aria-hidden="true"><i data-lucide="waves"></i></span>
+      <span class="tile-name">River</span>
+      <span class="tile-toggle" aria-hidden="true"></span>
+      <input type="range" class="tile-volume" id="vol-river" min="0" max="1" step="0.01" value="0.7"
+        aria-label="River volume">
+    </div>
+
+    <!-- Birds -->
+    <div class="dock-tile" data-sound-id="birds" data-color="green" role="button" tabindex="0" aria-label="Birds sound"
+      aria-pressed="false" title="Woodland Birds">
+      <span class="tile-icon" aria-hidden="true"><i data-lucide="feather"></i></span>
+      <span class="tile-name">Birds</span>
+      <span class="tile-toggle" aria-hidden="true"></span>
+      <input type="range" class="tile-volume" id="vol-birds" min="0" max="1" step="0.01" value="0.7"
+        aria-label="Birds volume">
+    </div>
+
+    <div class="dock-separator" aria-hidden="true"></div>
+
+    <!-- Radio / Music Disc -->
+    <div class="dock-tile dock-tile--radio" data-sound-id="radio" data-color="purple" role="button" tabindex="0"
+      aria-label="Music disc player" aria-pressed="false" title="Music Discs">
+      <span class="tile-icon" aria-hidden="true"><i data-lucide="disc-3"></i></span>
+      <span class="tile-name">Radio</span>
+      <span class="tile-toggle" aria-hidden="true"></span>
+      <input type="range" class="tile-volume" id="vol-radio" min="0" max="1" step="0.01" value="0.7"
+        aria-label="Radio volume">
+    </div>
+  </nav>
+
+  <!-- ============================================================ -->
+  <!-- DISC SELECTOR POPUP                                           -->
+  <!-- ============================================================ -->
+  <div id="disc-selector" class="disc-selector" role="dialog" aria-label="Select a music disc" hidden>
+    <div class="disc-selector-backdrop"></div>
+    <div class="disc-selector-panel">
+      <div class="disc-header">
+        <i data-lucide="disc-3" class="icon-md"></i>
+        <h2 class="disc-selector-title">Select a Music Disc</h2>
+      </div>
+      <div class="disc-grid">
+        <button class="disc-option" data-disc-id="disc1" data-disc-accent="#22d3ee" aria-label="Play Aria Math">
+          <span class="disc-vinyl" aria-hidden="true"><i data-lucide="disc-3"></i></span>
+          <span class="disc-name">Aria Math</span>
+        </button>
+        <button class="disc-option" data-disc-id="disc2" data-disc-accent="#4ade80" aria-label="Play Far">
+          <span class="disc-vinyl" aria-hidden="true"><i data-lucide="disc-3"></i></span>
+          <span class="disc-name">Far</span>
+        </button>
+        <button class="disc-option" data-disc-id="disc3" data-disc-accent="#38bdf8" aria-label="Play Floating Trees">
+          <span class="disc-vinyl" aria-hidden="true"><i data-lucide="disc-3"></i></span>
+          <span class="disc-name">Floating Trees</span>
+        </button>
+        <button class="disc-option" data-disc-id="disc4" data-disc-accent="#fbbf24" aria-label="Play Mice on Venus">
+          <span class="disc-vinyl" aria-hidden="true"><i data-lucide="disc-3"></i></span>
+          <span class="disc-name">Mice on Venus</span>
+        </button>
+        <button class="disc-option" data-disc-id="disc5" data-disc-accent="#a78bfa" aria-label="Play Sweden">
+          <span class="disc-vinyl" aria-hidden="true"><i data-lucide="disc-3"></i></span>
+          <span class="disc-name">Sweden</span>
+        </button>
+        <button class="disc-option" data-disc-id="disc6" data-disc-accent="#c084fc" aria-label="Play The End">
+          <span class="disc-vinyl" aria-hidden="true"><i data-lucide="disc-3"></i></span>
+          <span class="disc-name">The End</span>
+        </button>
+        <button class="disc-option" data-disc-id="disc7" data-disc-accent="#34d399" aria-label="Play Ward">
+          <span class="disc-vinyl" aria-hidden="true"><i data-lucide="disc-3"></i></span>
+          <span class="disc-name">Ward</span>
+        </button>
+        <button class="disc-option" data-disc-id="disc8" data-disc-accent="#fb923c" aria-label="Play Warmth">
+          <span class="disc-vinyl" aria-hidden="true"><i data-lucide="disc-3"></i></span>
+          <span class="disc-name">Warmth</span>
+        </button>
+      </div>
+      <button class="disc-close-btn" aria-label="Close disc selector"><i data-lucide="x" class="icon-sm"></i></button>
+    </div>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- FLOATING CONTROL PANEL (Quick Per-Sound Popover)              -->
+  <!-- ============================================================ -->
+  <div id="control-panel" class="control-panel" role="dialog" aria-label="Sound control panel" hidden>
+    <button class="cp-close" aria-label="Close control panel"><i data-lucide="x" class="icon-xs"></i></button>
+    <h3 class="cp-title" id="cp-sound-name">Sound</h3>
+
+    <div class="cp-row">
+      <label for="cp-volume" class="cp-label">
+        <span>Volume</span>
+        <span id="cp-vol-val" class="cp-value">70%</span>
+      </label>
+      <input type="range" id="cp-volume" class="cp-slider" min="0" max="1" step="0.01" value="0.7"
+        aria-label="Sound volume">
+    </div>
+
+    <div class="cp-row">
+      <label for="cp-frequency" class="cp-label">
+        <span>Repeat Frequency</span>
+        <span id="cp-freq-val" class="cp-value">50%</span>
+      </label>
+      <input type="range" id="cp-frequency" class="cp-slider" min="0" max="1" step="0.01" value="0.5"
+        aria-label="Sound intensity">
+    </div>
+
+    <div class="cp-row">
+      <label for="cp-distance" class="cp-label">
+        <span>Distance</span>
+        <span id="cp-dist-val" class="cp-value">Near</span>
+      </label>
+      <input type="range" id="cp-distance" class="cp-slider" min="0" max="1" step="0.01" value="0.3"
+        aria-label="Sound distance">
+    </div>
+
+    <button id="cp-mute" class="cp-mute-btn" aria-label="Mute this sound">🔇 Mute</button>
+  </div>
+
+  <!-- ============================================================ -->
+  <!-- SCRIPTS                                                       -->
+  <!-- ============================================================ -->
+  <script>
+    if (window.lucide) {
+      window.lucide.createIcons();
+    }
+  </script>
+  <script src="js/utils.js" type="module"></script>
+  <script src="js/audio-engine.js" type="module"></script>
+  <script src="js/scene-renderer.js" type="module"></script>
+  <script src="js/ui-controls.js" type="module"></script>
+  <script src="js/app.js" type="module"></script>
+</body>
+
+</html>
