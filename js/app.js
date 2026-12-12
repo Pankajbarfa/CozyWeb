@@ -284,6 +284,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   try {
     await audioEngine.init();
+    audioEngine.prefetchCoreSounds();
   } catch (err) {
     console.error('Audio engine failed to initialise:', err);
   }

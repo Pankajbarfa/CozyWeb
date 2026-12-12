@@ -1093,14 +1093,50 @@ class UIControls {
     });
 
     on('cozy:disc:stop', () => {
-      this._els.discOptions.forEach(opt => opt.classList.remove('playing'));
+      this._els.discOptions.forEach(opt => opt.classList.remove('playing', 'loading'));
       const radioTile = this._tileMap['radio'];
       if (radioTile) {
-        radioTile.classList.remove('active');
+        radioTile.classList.remove('active', 'loading');
         radioTile.setAttribute('aria-pressed', 'false');
+        radioTile.removeAttribute('aria-busy');
       }
       if (this._els.nowPlayingPill) {
+        this._els.nowPlayingPill.classList.remove('loading');
+        const label = this._els.nowPlayingPill.querySelector('.now-playing-label');
+        if (label) label.textContent = 'Playing:';
         this._els.nowPlayingPill.hidden = true;
+      }
+    });
+
+    on('cozy:sound:loading', (detail) => {
+      const { id, loading } = detail || {};
+      if (!id) return;
+
+      if (id.startsWith('disc')) {
+        this._els.discOptions.forEach(opt => {
+          if (opt.dataset.discId === id) {
+            opt.classList.toggle('loading', !!loading);
+          } else if (loading) {
+            opt.classList.remove('loading');
+          }
+        });
+        const radioTile = this._tileMap['radio'];
+        if (radioTile) {
+          radioTile.classList.toggle('loading', !!loading);
+          radioTile.setAttribute('aria-busy', String(!!loading));
+        }
+        if (this._els.nowPlayingPill) {
+          this._els.nowPlayingPill.classList.toggle('loading', !!loading);
+          const label = this._els.nowPlayingPill.querySelector('.now-playing-label');
+          if (label) label.textContent = loading ? 'Buffering:' : 'Playing:';
+        }
+        return;
+      }
+
+      const tile = this._tileMap[id];
+      if (tile) {
+        tile.classList.toggle('loading', !!loading);
+        tile.setAttribute('aria-busy', String(!!loading));
       }
     });
 

@@ -14,26 +14,28 @@
 // ─── Sound Registry ─────────────────────────────────────────────────────────
 
 const SOUND_REGISTRY = {
-  // Music discs (8 tracks in assets/audio/music/)
-  disc1: { src: 'assets/audio/music/Aria Math.mp3', loop: true, type: 'music' },
-  disc2: { src: 'assets/audio/music/Far.mp3', loop: true, type: 'music' },
-  disc3: { src: 'assets/audio/music/Floating Trees.mp3', loop: true, type: 'music' },
-  disc4: { src: 'assets/audio/music/Mice on Venus.mp3', loop: true, type: 'music' },
-  disc5: { src: 'assets/audio/music/Sweden.mp3', loop: true, type: 'music' },
-  disc6: { src: 'assets/audio/music/The End.mp3', loop: true, type: 'music' },
-  disc7: { src: 'assets/audio/music/Ward.mp3', loop: true, type: 'music' },
-  disc8: { src: 'assets/audio/music/Warmth.mp3', loop: true, type: 'music' },
+  // Music discs (8 tracks in assets/audio/music/) — streamed for instant start
+  disc1: { src: 'assets/audio/music/Aria Math.mp3', loop: true, type: 'music', stream: true },
+  disc2: { src: 'assets/audio/music/Far.mp3', loop: true, type: 'music', stream: true },
+  disc3: { src: 'assets/audio/music/Floating Trees.mp3', loop: true, type: 'music', stream: true },
+  disc4: { src: 'assets/audio/music/Mice on Venus.mp3', loop: true, type: 'music', stream: true },
+  disc5: { src: 'assets/audio/music/Sweden.mp3', loop: true, type: 'music', stream: true },
+  disc6: { src: 'assets/audio/music/The End.mp3', loop: true, type: 'music', stream: true },
+  disc7: { src: 'assets/audio/music/Ward.mp3', loop: true, type: 'music', stream: true },
+  disc8: { src: 'assets/audio/music/Warmth.mp3', loop: true, type: 'music', stream: true },
 
   // Continuous ambient loops / multi-track ambient
   campfire: {
     src: ['assets/audio/oneshots/campfire/fireplace.mp3'],
     loop: true,
-    type: 'continuous'
+    type: 'continuous',
+    stream: false
   },
   rain: {
     src: ['assets/audio/oneshots/rain/forest rain.wav'],
     loop: true,
-    type: 'continuous'
+    type: 'continuous',
+    stream: true
   },
   wind: {
     src: [
@@ -42,7 +44,8 @@ const SOUND_REGISTRY = {
       'assets/audio/oneshots/wind/wind in mountain.wav'
     ],
     loop: true,
-    type: 'continuous'
+    type: 'continuous',
+    stream: true
   },
   insects: {
     src: [
@@ -51,12 +54,14 @@ const SOUND_REGISTRY = {
       'assets/audio/oneshots/insect/night forest with insects.wav'
     ],
     loop: true,
-    type: 'continuous'
+    type: 'continuous',
+    stream: true
   },
   river: {
     src: ['assets/audio/oneshots/river/flowing waterfall.wav'],
     loop: true,
-    type: 'continuous'
+    type: 'continuous',
+    stream: false
   },
 
   // Interval / one-shot sounds (played in round-robin sequence)
@@ -69,16 +74,19 @@ const SOUND_REGISTRY = {
     ],
     loop: false,
     type: 'interval',
+    stream: true
   },
   owl: {
     src: ['assets/audio/oneshots/owl/owl forest.wav'],
     loop: false,
     type: 'interval',
+    stream: true
   },
   birds: {
     src: ['assets/audio/oneshots/birds/forest birds ambience.wav'],
     loop: false,
     type: 'interval',
+    stream: true
   },
 };
 
@@ -157,21 +165,39 @@ class AudioEngine {
     /** @type {boolean} */
     this.initialized = false;
 
-    /** Decoded buffer cache: id → AudioBuffer | AudioBuffer[] */
+    /** Decoded buffer cache: `${id}:${index}` → AudioBuffer */
     this._bufferCache = new Map();
+
+    /** In-flight buffer decode promises: `${id}:${index}` → Promise<AudioBuffer> */
+    this._bufferPromises = new Map();
+
+    /** URLs already warmed via background prefetch */
+    this._warmedUrls = new Set();
+
+    /** Sound IDs currently loading or buffering */
+    this._loadingSounds = new Set();
+
+    /** Callbacks waiting for first user gesture to start HTMLAudioElement */
+    this._pendingGestureResumes = new Set();
+
+    /** Whether idle core prefetch has been scheduled */
+    this._prefetchDone = false;
 
     /**
      * Active sound state:
      * id → {
-     *   source:    AudioBufferSourceNode | null,
-     *   gainNode:  GainNode,
-     *   filter:    BiquadFilterNode,
-     *   dryGain:   GainNode,
-     *   wetGain:   GainNode,
+     *   source:     AudioBufferSourceNode | null,
+     *   sources:    Set<AudioBufferSourceNode>,
+     *   media:      { audio: HTMLAudioElement, node: MediaElementAudioSourceNode } | null,
+     *   mediaSet:   Set<{ audio: HTMLAudioElement, node: MediaElementAudioSourceNode }>,
+     *   gainNode:   GainNode,
+     *   filter:     BiquadFilterNode,
+     *   dryGain:    GainNode,
+     *   wetGain:    GainNode,
      *   intervalId: number | null,
-     *   volume:    number,
-     *   distance:  number,
-     *   frequency: number,
+     *   volume:     number,
+     *   distance:   number,
+     *   frequency:  number,
      * }
      */
     this._active = new Map();
@@ -259,49 +285,132 @@ class AudioEngine {
     this.convolver.buffer = impulse;
   }
 
-  // ── Buffer Loading ──────────────────────────────────────────────────────
+  // ── Loading / Prefetch Helpers ──────────────────────────────────────────
 
   /**
-   * Load (and cache) the AudioBuffer(s) for a given sound id.
-   * Falls back to placeholder tones when files cannot be fetched.
+   * Notify UI listeners when a sound starts or finishes buffering/loading.
    */
-  async loadSound(id) {
-    if (this._bufferCache.has(id)) return this._bufferCache.get(id);
+  _setLoading(id, loading) {
+    const had = this._loadingSounds.has(id);
+    if (loading && !had) {
+      this._loadingSounds.add(id);
+      document.dispatchEvent(new CustomEvent('cozy:sound:loading', { detail: { id, loading: true } }));
+    } else if (!loading && had) {
+      this._loadingSounds.delete(id);
+      document.dispatchEvent(new CustomEvent('cozy:sound:loading', { detail: { id, loading: false } }));
+    }
+  }
 
+  /**
+   * Check whether a sound id is currently buffering or loading.
+   */
+  isLoading(id) {
+    return this._loadingSounds.has(id);
+  }
+
+  /**
+   * Return normalized source array for a registry entry.
+   */
+  _getSrcs(entry) {
+    return Array.isArray(entry.src) ? entry.src : [entry.src];
+  }
+
+  /**
+   * Load (and cache) a single AudioBuffer at `index` for `id` (lazy per-file loading).
+   * Falls back to a placeholder tone if the file cannot be fetched/decoded.
+   */
+  async _loadBufferAt(id, index = 0) {
     const entry = SOUND_REGISTRY[id];
     if (!entry) {
       console.warn(`[AudioEngine] Unknown sound id: "${id}"`);
       return null;
     }
 
-    const srcs = Array.isArray(entry.src) ? entry.src : [entry.src];
-    const buffers = [];
+    const srcs = this._getSrcs(entry);
+    const safeIdx = ((index % srcs.length) + srcs.length) % srcs.length;
+    const cacheKey = `${id}:${safeIdx}`;
 
-    for (const src of srcs) {
+    if (this._bufferCache.has(cacheKey)) {
+      return this._bufferCache.get(cacheKey);
+    }
+    if (this._bufferPromises.has(cacheKey)) {
+      return this._bufferPromises.get(cacheKey);
+    }
+
+    const src = srcs[safeIdx];
+    const promise = (async () => {
       try {
         const resp = await fetch(src);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const arrayBuf = await resp.arrayBuffer();
         const audioBuf = await this.ctx.decodeAudioData(arrayBuf);
-        buffers.push(audioBuf);
+        this._bufferCache.set(cacheKey, audioBuf);
+        return audioBuf;
       } catch (_err) {
-        // Fallback: generate a placeholder tone
         console.info(`[AudioEngine] Using placeholder for "${id}" (${src})`);
-        buffers.push(this._generatePlaceholder(id));
+        const placeholder = this._generatePlaceholder(id);
+        this._bufferCache.set(cacheKey, placeholder);
+        return placeholder;
+      } finally {
+        this._bufferPromises.delete(cacheKey);
       }
-    }
+    })();
 
-    const value = buffers.length === 1 ? buffers[0] : buffers;
-    this._bufferCache.set(id, value);
-    return value;
+    this._bufferPromises.set(cacheKey, promise);
+    return promise;
+  }
+
+  /**
+   * Warm the browser cache for the next track of a multi-file sound without blocking playback.
+   */
+  _warmTrackUrl(src) {
+    if (!src || this._warmedUrls.has(src)) return;
+    this._warmedUrls.add(src);
+    fetch(src, { priority: 'low' }).catch(() => {
+      this._warmedUrls.delete(src);
+    });
+  }
+
+  /**
+   * Gently prefetch tiny core assets (<1 MB) when idle so instant-toggle sounds play with zero delay.
+   */
+  prefetchCoreSounds() {
+    if (this._prefetchDone || !this.initialized) return;
+    this._prefetchDone = true;
+
+    const runPrefetch = () => {
+      const bufferedSmallIds = ['campfire', 'river'];
+      for (const id of bufferedSmallIds) {
+        this._loadBufferAt(id, 0).catch(() => {});
+      }
+      // Warm only the first tiny .ogg track of insects (~680 KB)
+      const insectSrc = SOUND_REGISTRY.insects?.src?.[0];
+      if (insectSrc) this._warmTrackUrl(insectSrc);
+    };
+
+    if ('requestIdleCallback' in window) {
+      window.requestIdleCallback(runPrefetch, { timeout: 2500 });
+    } else {
+      setTimeout(runPrefetch, 1200);
+    }
+  }
+
+  /**
+   * Legacy helper kept for compatibility; loads the first track lazily.
+   */
+  async loadSound(id) {
+    return this._loadBufferAt(id, 0);
   }
 
   // ── Playback ────────────────────────────────────────────────────────────
 
   /**
    * Play a sound by id.
+   * Streams large/music/multi-track files via HTMLAudioElement + MediaElementAudioSourceNode
+   * so playback begins immediately instead of downloading the entire file first.
+   *
    * @param {string} id
-   * @param {{ volume?: number, distance?: number, frequency?: number }} options
+   * @param {{ volume?: number, distance?: number, frequency?: number, fadeInSec?: number }} options
    */
   async playSound(id, options = {}) {
     if (!this.initialized) {
@@ -313,6 +422,12 @@ class AudioEngine {
       this.ctx.resume().catch(() => {});
     }
 
+    const entry = SOUND_REGISTRY[id];
+    if (!entry) {
+      console.warn(`[AudioEngine] Unknown sound id: "${id}"`);
+      return;
+    }
+
     // Cancel any prior in-flight load/play for this id and record our token
     const token = (this._playTokens.get(id) || 0) + 1;
     this._playTokens.set(id, token);
@@ -322,20 +437,15 @@ class AudioEngine {
       this._stopActiveSound(id);
     }
 
-    let buffer = this._bufferCache.get(id);
-    if (!buffer) {
-      buffer = await this.loadSound(id);
-    }
-    if (!buffer || this._playTokens.get(id) !== token) return;
-
-    const entry = SOUND_REGISTRY[id];
     const vol = options.volume ?? 0.7;
     const dist = options.distance ?? 0;
     const freq = options.frequency ?? 0;
+    const fadeInSec = options.fadeInSec ?? 0;
 
     // Build per-sound node graph
     const gainNode = this.ctx.createGain();
-    gainNode.gain.value = vol;
+    const targetGain = vol * this._distToGainMultiplier(dist);
+    gainNode.gain.value = fadeInSec > 0 ? 0.001 : targetGain;
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
@@ -360,36 +470,69 @@ class AudioEngine {
     const state = {
       source: null,
       sources: new Set(),
+      media: null,
+      mediaSet: new Set(),
       gainNode,
       filter,
       dryGain,
       wetGain,
       intervalId: null,
+      fadeTimeoutId: null,
       volume: vol,
       distance: dist,
       frequency: freq,
+      fadeInSec,
     };
 
     this._active.set(id, state);
 
+    const srcs = this._getSrcs(entry);
+
+    if (entry.stream) {
+      this._startStreamedSound(id, entry, srcs, state, token);
+      return;
+    }
+
+    // Buffered path (small gapless loops like campfire & river)
+    const firstKey = `${id}:0`;
+    if (!this._bufferCache.has(firstKey)) {
+      this._setLoading(id, true);
+    }
+
+    const firstBuf = await this._loadBufferAt(id, 0);
+    if (!firstBuf || this._playTokens.get(id) !== token || !this._active.has(id)) {
+      this._setLoading(id, false);
+      return;
+    }
+    this._setLoading(id, false);
+
+    if (state.fadeInSec > 0) {
+      this._applyFadeIn(state);
+    }
+
     if (entry.type === 'continuous' || entry.type === 'music') {
-      const bufs = Array.isArray(buffer) ? buffer : [buffer];
-      if (bufs.length === 1) {
-        const src = this._createSource(bufs[0], true);
+      if (srcs.length === 1) {
+        const src = this._createSource(firstBuf, true);
+        src.playbackRate.value = 0.85 + freq * 0.3;
         src.connect(gainNode);
         src.start(0);
         state.source = src;
       } else {
-        // Multi-file continuous ambience (e.g. wind, insects): play sequentially A -> B -> C -> A...
         let curIdx = 0;
-        const playNextAmbient = () => {
-          if (!this._active.has(id)) return;
-          const buf = bufs[curIdx % bufs.length];
+        const playNextAmbient = async () => {
+          if (!this._active.has(id) || this._playTokens.get(id) !== token) return;
+          const idx = curIdx % srcs.length;
           curIdx++;
+          const buf = await this._loadBufferAt(id, idx);
+          if (!buf || !this._active.has(id) || this._playTokens.get(id) !== token) return;
+          // Preload next track in the background
+          this._loadBufferAt(id, curIdx % srcs.length).catch(() => {});
+
           const src = this._createSource(buf, false);
+          src.playbackRate.value = 0.85 + state.frequency * 0.3;
           src.connect(gainNode);
           src.onended = () => {
-            if (this._active.has(id)) {
+            if (this._active.has(id) && this._playTokens.get(id) === token) {
               playNextAmbient();
             }
           };
@@ -399,30 +542,226 @@ class AudioEngine {
         playNextAmbient();
       }
     } else if (entry.type === 'interval') {
-      // Play immediately once, then start interval
-      this._playIntervalShot(id, buffer, gainNode);
+      this._playIntervalShot(id, gainNode, { showLoading: false });
       const delayMs = this._freqToInterval(freq);
       state.intervalId = setInterval(() => {
-        this._playIntervalShot(id, buffer, gainNode);
+        this._playIntervalShot(id, state.gainNode, { showLoading: false });
       }, delayMs);
     }
   }
 
   /**
-   * Play a one-shot in round-robin order (A -> B -> C -> A...)
+   * Start streaming playback for music, continuous, or interval entries.
    */
-  _playIntervalShot(id, bufferOrArr, gainNode) {
-    const state = this._active.get(id);
-    if (!state) return;
+  _startStreamedSound(id, entry, srcs, state, token) {
+    if (entry.type === 'continuous' || entry.type === 'music') {
+      if (srcs.length === 1) {
+        this._playStreamTrack(id, srcs[0], state, token, {
+          loop: true,
+          showLoading: true,
+        });
+      } else {
+        let curIdx = 0;
+        const playNextAmbient = () => {
+          if (!this._active.has(id) || this._playTokens.get(id) !== token) return;
+          const idx = curIdx % srcs.length;
+          const nextIdx = (curIdx + 1) % srcs.length;
+          curIdx++;
 
-    const bufs = Array.isArray(bufferOrArr) ? bufferOrArr : [bufferOrArr];
+          this._playStreamTrack(id, srcs[idx], state, token, {
+            loop: false,
+            showLoading: idx === 0,
+            onPlaying: () => {
+              if (srcs.length > 1) {
+                this._warmTrackUrl(srcs[nextIdx]);
+              }
+            },
+            onEnded: () => {
+              if (this._active.has(id) && this._playTokens.get(id) === token) {
+                playNextAmbient();
+              }
+            },
+          });
+        };
+        playNextAmbient();
+      }
+    } else if (entry.type === 'interval') {
+      this._playIntervalShot(id, state.gainNode, { showLoading: true });
+      const delayMs = this._freqToInterval(state.frequency);
+      state.intervalId = setInterval(() => {
+        this._playIntervalShot(id, state.gainNode, { showLoading: false });
+      }, delayMs);
+    }
+  }
+
+  /**
+   * Create and play an HTMLAudioElement routed through MediaElementAudioSourceNode.
+   */
+  _playStreamTrack(id, src, state, token, { loop = false, showLoading = true, onPlaying, onEnded } = {}) {
+    if (!this._active.has(id) || this._playTokens.get(id) !== token) return;
+
+    if (showLoading) {
+      this._setLoading(id, true);
+    }
+
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.loop = !!loop;
+    audio.preservesPitch = false;
+    audio.playbackRate = 0.85 + state.frequency * 0.3;
+    audio.src = src;
+
+    const node = this.ctx.createMediaElementSource(audio);
+    node.connect(state.gainNode);
+
+    const mediaEntry = { audio, node, resumeHandler: null };
+    state.media = mediaEntry;
+    state.mediaSet.add(mediaEntry);
+
+    let fadedIn = false;
+    const clearLoadingAndFade = () => {
+      if (this._playTokens.get(id) !== token || !this._active.has(id)) return;
+      this._setLoading(id, false);
+      if (!fadedIn && state.fadeInSec > 0) {
+        fadedIn = true;
+        this._applyFadeIn(state);
+      }
+      onPlaying?.();
+    };
+
+    audio.addEventListener('playing', clearLoadingAndFade, { once: true });
+    audio.addEventListener('ended', () => {
+      this._cleanupMediaEntry(state, mediaEntry);
+      onEnded?.();
+    }, { once: true });
+
+    audio.addEventListener('error', () => {
+      if (this._playTokens.get(id) !== token || !this._active.has(id)) return;
+      this._cleanupMediaEntry(state, mediaEntry);
+      this._setLoading(id, false);
+      console.info(`[AudioEngine] Stream fallback placeholder for "${id}" (${src})`);
+      const fallbackBuf = this._generatePlaceholder(id);
+      const fallbackSrc = this._createSource(fallbackBuf, loop);
+      fallbackSrc.connect(state.gainNode);
+      state.source = fallbackSrc;
+      state.sources.add(fallbackSrc);
+      if (onEnded && !loop) {
+        fallbackSrc.onended = () => {
+          state.sources.delete(fallbackSrc);
+          onEnded();
+        };
+      } else {
+        fallbackSrc.onended = () => state.sources.delete(fallbackSrc);
+      }
+      fallbackSrc.start(0);
+    }, { once: true });
+
+    const attemptPlay = () => {
+      if (this._playTokens.get(id) !== token || !this._active.has(id)) return;
+      if (this.ctx?.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err) => {
+          if (this._playTokens.get(id) !== token || !this._active.has(id)) return;
+          if (err?.name === 'NotAllowedError') {
+            // Browser blocked autoplay on restore before user interaction — resume on first gesture
+            this._setLoading(id, false);
+            const onGesture = () => {
+              this._pendingGestureResumes.delete(onGesture);
+              document.removeEventListener('pointerdown', onGesture, true);
+              document.removeEventListener('keydown', onGesture, true);
+              mediaEntry.resumeHandler = null;
+              attemptPlay();
+            };
+            mediaEntry.resumeHandler = onGesture;
+            this._pendingGestureResumes.add(onGesture);
+            document.addEventListener('pointerdown', onGesture, { once: true, capture: true });
+            document.addEventListener('keydown', onGesture, { once: true, capture: true });
+          } else if (err?.name !== 'AbortError') {
+            this._setLoading(id, false);
+          }
+        });
+      }
+    };
+
+    attemptPlay();
+  }
+
+  /**
+   * Smoothly ramp gain up from near-silence when playback begins.
+   */
+  _applyFadeIn(state) {
+    const targetGain = state.volume * this._distToGainMultiplier(state.distance);
+    const now = this.ctx.currentTime;
+    state.gainNode.gain.cancelScheduledValues(now);
+    state.gainNode.gain.setValueAtTime(0.001, now);
+    state.gainNode.gain.linearRampToValueAtTime(targetGain, now + state.fadeInSec);
+  }
+
+  /**
+   * Release an HTMLAudioElement + MediaElementAudioSourceNode and abort any ongoing HTTP download.
+   */
+  _cleanupMediaEntry(state, mediaEntry) {
+    if (!mediaEntry) return;
+    state?.mediaSet?.delete(mediaEntry);
+    if (state?.media === mediaEntry) {
+      state.media = null;
+    }
+    if (mediaEntry.resumeHandler) {
+      this._pendingGestureResumes.delete(mediaEntry.resumeHandler);
+      document.removeEventListener('pointerdown', mediaEntry.resumeHandler, true);
+      document.removeEventListener('keydown', mediaEntry.resumeHandler, true);
+      mediaEntry.resumeHandler = null;
+    }
+    try {
+      mediaEntry.audio.pause();
+      mediaEntry.audio.removeAttribute('src');
+      mediaEntry.audio.load();
+    } catch (_) { }
+    try {
+      mediaEntry.node.disconnect();
+    } catch (_) { }
+  }
+
+  /**
+   * Play a one-shot in round-robin order (A -> B -> C -> A...).
+   */
+  async _playIntervalShot(id, gainNode, { showLoading = false } = {}) {
+    const state = this._active.get(id);
+    const entry = SOUND_REGISTRY[id];
+    if (!state || !entry) return;
+
+    const srcs = this._getSrcs(entry);
     if (this._seqIndex[id] === undefined) {
       this._seqIndex[id] = 0;
     }
-    const idx = this._seqIndex[id] % bufs.length;
-    this._seqIndex[id] = (idx + 1) % bufs.length;
+    const idx = this._seqIndex[id] % srcs.length;
+    const nextIdx = (idx + 1) % srcs.length;
+    this._seqIndex[id] = nextIdx;
 
-    const buf = bufs[idx];
+    const token = this._playTokens.get(id);
+
+    if (entry.stream) {
+      this._playStreamTrack(id, srcs[idx], state, token, {
+        loop: false,
+        showLoading,
+        onPlaying: () => {
+          if (srcs.length > 1) {
+            this._warmTrackUrl(srcs[nextIdx]);
+          }
+        },
+      });
+      return;
+    }
+
+    const buf = await this._loadBufferAt(id, idx);
+    if (!buf || !this._active.has(id) || this._playTokens.get(id) !== token) return;
+    if (srcs.length > 1) {
+      this._loadBufferAt(id, nextIdx).catch(() => {});
+    }
+
     const src = this._createSource(buf, false);
     src.connect(gainNode);
     state.source = src;
@@ -446,6 +785,7 @@ class AudioEngine {
    */
   stopSound(id) {
     this._playTokens.set(id, (this._playTokens.get(id) || 0) + 1);
+    this._setLoading(id, false);
     this._stopActiveSound(id);
   }
 
@@ -455,6 +795,12 @@ class AudioEngine {
 
     // Immediately remove from active map to prevent callbacks or loops from firing
     this._active.delete(id);
+    this._setLoading(id, false);
+
+    if (state.fadeTimeoutId !== null) {
+      clearTimeout(state.fadeTimeoutId);
+      state.fadeTimeoutId = null;
+    }
 
     if (state.intervalId !== null) {
       clearInterval(state.intervalId);
@@ -472,6 +818,10 @@ class AudioEngine {
       }
     }
     state.sources?.clear();
+
+    for (const mediaEntry of [...(state.mediaSet || [])]) {
+      this._cleanupMediaEntry(state, mediaEntry);
+    }
 
     // Immediately mute and disconnect graph
     try {
@@ -491,6 +841,7 @@ class AudioEngine {
   stopAll() {
     for (const id of this._playTokens.keys()) {
       this._playTokens.set(id, (this._playTokens.get(id) || 0) + 1);
+      this._setLoading(id, false);
     }
     for (const id of [...this._active.keys()]) {
       this.stopSound(id);
@@ -556,8 +907,10 @@ class AudioEngine {
 
     if (entry.type === 'continuous' || entry.type === 'music') {
       // Map 0-1 → playback rate 0.85-1.15
-      if (state.source) {
-        const rate = 0.85 + f * 0.3;
+      const rate = 0.85 + f * 0.3;
+      if (state.media?.audio) {
+        state.media.audio.playbackRate = rate;
+      } else if (state.source?.playbackRate) {
         state.source.playbackRate.setTargetAtTime(rate, this.ctx.currentTime, 0.2);
       }
     } else if (entry.type === 'interval') {
@@ -566,9 +919,8 @@ class AudioEngine {
         clearInterval(state.intervalId);
       }
       const delayMs = this._freqToInterval(f);
-      const buffer = this._bufferCache.get(id);
       state.intervalId = setInterval(() => {
-        this._playIntervalShot(id, buffer, state.gainNode);
+        this._playIntervalShot(id, state.gainNode, { showLoading: false });
       }, delayMs);
     }
   }
@@ -594,25 +946,19 @@ class AudioEngine {
     }
 
     // Crossfade out the current disc
-    if (this._currentDisc && this._active.has(this._currentDisc)) {
+    if (this._currentDisc && this._currentDisc !== discId && this._active.has(this._currentDisc)) {
       const prev = this._active.get(this._currentDisc);
       const fadeTime = 2; // seconds
       if (prev) {
         prev.gainNode.gain.setTargetAtTime(0, this.ctx.currentTime, fadeTime / 4);
         const oldId = this._currentDisc;
-        setTimeout(() => this.stopSound(oldId), fadeTime * 1000);
+        if (prev.fadeTimeoutId !== null) clearTimeout(prev.fadeTimeoutId);
+        prev.fadeTimeoutId = setTimeout(() => this.stopSound(oldId), fadeTime * 1000);
       }
     }
 
     this._currentDisc = discId;
-    await this.playSound(discId, { volume: 0.5, distance: 0.1 });
-
-    // Fade in
-    const state = this._active.get(discId);
-    if (state) {
-      state.gainNode.gain.setValueAtTime(0.001, this.ctx.currentTime);
-      state.gainNode.gain.linearRampToValueAtTime(0.5, this.ctx.currentTime + 1.5);
-    }
+    await this.playSound(discId, { volume: 0.5, distance: 0.1, fadeInSec: 1.5 });
 
     // Update global state
     if (window.CozyScape?.state) {
